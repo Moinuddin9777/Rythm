@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDate(dateStr) {
+      return dateStr is string && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // Validation helpers
+    function isValidUserProfile(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 150
+        && (!('danceStyle' in data) || (data.danceStyle is string && data.danceStyle.size() <= 100))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500))
+        && (!('bmiCategory' in data) || (data.bmiCategory is string && data.bmiCategory.size() <= 50))
+        && (!('endoProfile' in data) || (data.endoProfile is string && data.endoProfile.size() <= 500))
+        && (!('dietaryFocus' in data) || (data.dietaryFocus is string && data.dietaryFocus.size() <= 100));
+    }
+
+    function isValidRhythmCard(data) {
+      return isValidDate(data.date)
+        && (!('somaticMood' in data) || (data.somaticMood is string && data.somaticMood.size() <= 1000))
+        && (!('fatFirst' in data) || (data.fatFirst is string && data.fatFirst.size() <= 500))
+        && (!('breakfast' in data) || (data.breakfast is string && data.breakfast.size() <= 500))
+        && (!('lunch' in data) || (data.lunch is string && data.lunch.size() <= 500))
+        && (!('dinner' in data) || (data.dinner is string && data.dinner.size() <= 500))
+        && (!('mindfulness' in data) || (data.mindfulness is string && data.mindfulness.size() <= 500))
+        && (!('issuesFaced' in data) || (data.issuesFaced is string && data.issuesFaced.size() <= 1000))
+        && (!('progressSeen' in data) || (data.progressSeen is string && data.progressSeen.size() <= 1000));
+    }
+
+    function isValidChatMessage(data) {
+      return data.role is string && (data.role == 'user' || data.role == 'assistant')
+        && data.content is string && data.content.size() > 0 && data.content.size() <= 4000;
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // User profile documents
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Daily Rhythm Cards (Master Gate checks userId)
+      match /rhythm_cards/{cardDate} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidRhythmCard(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      // Subcollection: Sanctuary Chat Messages (Master Gate checks userId)
+      match /messages/{messageId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidChatMessage(incoming());
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

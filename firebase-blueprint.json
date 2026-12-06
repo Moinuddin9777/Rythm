@@ -1,0 +1,74 @@
+{
+  "entities": {
+    "userProfile": {
+      "title": "User Profile",
+      "description": "Personal somatic profile and baseline health metrics for a dancer.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "avatar": { "type": "string", "maxLength": 500 },
+        "danceStyle": { "type": "string", "maxLength": 100 },
+        "heightCm": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "bmi": { "type": "number" },
+        "bmiCategory": { "type": "string", "maxLength": 50 },
+        "endoProfile": { "type": "string", "maxLength": 500 },
+        "waterGoalMl": { "type": "number" },
+        "sleepGoalHours": { "type": "number" },
+        "dietaryFocus": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["name", "email", "danceStyle"]
+    },
+    "rhythmCard": {
+      "title": "Rhythm Daily Card",
+      "description": "Daily somatic wellness, nutrition, hydration, sleep, and pelvic symptom log.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "somaticMood": { "type": "string", "maxLength": 1000 },
+        "fatFirst": { "type": "string", "maxLength": 500 },
+        "breakfast": { "type": "string", "maxLength": 500 },
+        "midMorningSnack": { "type": "string", "maxLength": 500 },
+        "lunch": { "type": "string", "maxLength": 500 },
+        "eveningSnack": { "type": "string", "maxLength": 500 },
+        "dinner": { "type": "string", "maxLength": 500 },
+        "mindfulness": { "type": "string", "maxLength": 500 },
+        "waterMl": { "type": "number" },
+        "issuesFaced": { "type": "string", "maxLength": 1000 },
+        "sleepHours": { "type": "number" },
+        "progressSeen": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["date"]
+    },
+    "chatMessage": {
+      "title": "Chat Message",
+      "description": "A message exchanged in the somatic sanctuary friend chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["role", "content"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "userProfile",
+      "description": "Somatic health profile of an authenticated user."
+    },
+    "/users/{userId}/rhythm_cards/{cardDate}": {
+      "schema": "rhythmCard",
+      "description": "Daily logs and symptom tracker for a user."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": "chatMessage",
+      "description": "Sanctuary chat messages for a user."
+    }
+  }
+}

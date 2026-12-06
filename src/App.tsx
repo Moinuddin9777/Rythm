@@ -11,6 +11,29 @@ import {
   ChevronUp, Edit3, X, Calendar, ArrowRight, Flame, Smile, ShieldCheck, 
   BarChart2, Zap, LogOut, User, Award, BookOpen, Compass, Mail, KeyRound, Activity
 } from 'lucide-react';
+import { 
+  auth, 
+  db, 
+  sendSignInLinkToEmail, 
+  isSignInWithEmailLink, 
+  signInWithEmailLink, 
+  GoogleAuthProvider, 
+  signInWithPopup, 
+  signOut, 
+  onAuthStateChanged,
+  handleFirestoreError,
+  OperationType 
+} from './lib/firebase';
+import { 
+  doc, 
+  getDoc, 
+  setDoc, 
+  collection, 
+  query, 
+  orderBy, 
+  limit, 
+  onSnapshot 
+} from 'firebase/firestore';
 
 interface RhythmCardData {
   date: string;
@@ -36,6 +59,7 @@ interface ChatMessage {
 }
 
 interface UserProfile {
+  uid?: string;
   name: string;
   email: string;
   avatar: string;
@@ -154,7 +178,8 @@ export default function App() {
   const [authStep, setAuthStep] = useState<'email' | 'otp' | 'onboarding'>('email');
   const [authEmail, setAuthEmail] = useState('');
   const [authOtp, setAuthOtp] = useState('');
-  const [dispatchedOtp, setDispatchedOtp] = useState<string | null>(null);
+  const [verificationToken, setVerificationToken] = useState<string | null>(() => sessionStorage.getItem('rhythm_auth_token'));
+  const [authSuccessMsg, setAuthSuccessMsg] = useState('');
   const [authError, setAuthError] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [otpTimer, setOtpTimer] = useState(60);
@@ -230,58 +255,124 @@ export default function App() {
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync session user
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem('rhythm_current_user', JSON.stringify(user));
-      // Save/update user profile in registry
-      localStorage.setItem(`rhythm_profile_${user.email.toLowerCase()}`, JSON.stringify(user));
-      // Load user card
-      const savedCard = localStorage.getItem(getStorageKey(`card_${TODAY_KEY}`));
-      setTodayCard(savedCard ? JSON.parse(savedCard) : createEmptyCard(TODAY_KEY));
-      // Load user history
-      const savedHistory = localStorage.getItem(getStorageKey('history_logs'));
-      setHistoryLogs(savedHistory ? JSON.parse(savedHistory) : []);
-      // Load user chat
-      const savedMessages = localStorage.getItem(getStorageKey('messages'));
-      if (savedMessages) {
-        try {
-          const parsed = JSON.parse(savedMessages);
-          setMessages(parsed.map((m: any) => ({ ...m, timestamp: new Date(m.timestamp) })));
-        } catch (e) {}
+  // Helper to load or initialize user profile from Firestore
+  const loadOrCreateUserProfile = async (uid: string, email: string) => {
+    try {
+      const userDocRef = doc(db, 'users', uid);
+      const userSnap = await getDoc(userDocRef);
+      if (userSnap.exists()) {
+        const data = userSnap.data() as UserProfile;
+        setUser({ ...data, uid });
       } else {
-        const firstName = user.name ? user.name.split(' ')[0] : 'love';
-        setMessages([
-          {
-            id: '1',
-            role: 'assistant',
-            content: `Hey ${firstName}, how is your body feeling today? Tell me about your meals, movement, or any tension—or snap a photo of your notebook page and I'll log it for you. 🤍`,
-            timestamp: new Date()
-          }
-        ]);
+        // Needs onboarding
+        setAuthEmail(email);
+        setOnboardName(auth.currentUser?.displayName || email.split('@')[0]);
+        setAuthStep('onboarding');
       }
-    } else {
+    } catch (err) {
+      console.error('Error fetching user profile from Firestore:', err);
+      const local = localStorage.getItem(`rhythm_profile_${email.toLowerCase()}`);
+      if (local) {
+        setUser({ ...JSON.parse(local), uid });
+      } else {
+        setAuthEmail(email);
+        setAuthStep('onboarding');
+      }
+    }
+  };
+
+  // 1. Firebase Auth listener & Email Link check on app mount
+  useEffect(() => {
+    if (isSignInWithEmailLink(auth, window.location.href)) {
+      let email = window.localStorage.getItem('emailForSignIn') || authEmail;
+      if (!email) {
+        email = window.prompt('Please confirm your email address:') || '';
+      }
+      if (email) {
+        setIsAuthLoading(true);
+        signInWithEmailLink(auth, email, window.location.href)
+          .then(async (result) => {
+            window.localStorage.removeItem('emailForSignIn');
+            window.history.replaceState({}, document.title, window.location.pathname);
+            await loadOrCreateUserProfile(result.user.uid, result.user.email || email);
+          })
+          .catch((err) => {
+            setAuthError(err.message || 'Failed to authenticate email link');
+          })
+          .finally(() => setIsAuthLoading(false));
+      }
+    }
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser) {
+        await loadOrCreateUserProfile(fbUser.uid, fbUser.email || '');
+      }
+    });
+
+    return () => {
+      unsubscribeAuth();
+    };
+  }, []);
+
+  // 2. Real-time Firestore sync when authenticated user is active
+  useEffect(() => {
+    if (!user) {
       localStorage.removeItem('rhythm_current_user');
+      return;
     }
-  }, [user?.email]);
 
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem(getStorageKey(`card_${TODAY_KEY}`), JSON.stringify(todayCard));
-    }
-  }, [todayCard, user]);
+    localStorage.setItem('rhythm_current_user', JSON.stringify(user));
+    localStorage.setItem(`rhythm_profile_${user.email.toLowerCase()}`, JSON.stringify(user));
 
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem(getStorageKey('history_logs'), JSON.stringify(historyLogs));
-    }
-  }, [historyLogs, user]);
+    const uid = user.uid || (auth.currentUser ? auth.currentUser.uid : encodeURIComponent(user.email.toLowerCase()));
 
-  useEffect(() => {
-    if (user && messages.length > 0) {
-      localStorage.setItem(getStorageKey('messages'), JSON.stringify(messages));
-    }
-  }, [messages, user]);
+    // A. Sync today's card from Firestore
+    const cardPath = `users/${uid}/rhythm_cards/${TODAY_KEY}`;
+    const cardRef = doc(db, 'users', uid, 'rhythm_cards', TODAY_KEY);
+    const unsubCard = onSnapshot(cardRef, (snap) => {
+      if (snap.exists()) {
+        setTodayCard(snap.data() as RhythmCardData);
+      }
+    }, (err) => {
+      handleFirestoreError(err, OperationType.GET, cardPath);
+    });
+
+    // B. Sync history logs (bounded to 30 docs)
+    const historyPath = `users/${uid}/rhythm_cards`;
+    const historyQuery = query(collection(db, 'users', uid, 'rhythm_cards'), orderBy('date', 'desc'), limit(30));
+    const unsubHistory = onSnapshot(historyQuery, (snap) => {
+      const logs = snap.docs.map(d => d.data() as RhythmCardData).filter(l => l.date !== TODAY_KEY);
+      setHistoryLogs(logs);
+    }, (err) => {
+      handleFirestoreError(err, OperationType.LIST, historyPath);
+    });
+
+    // C. Sync sanctuary messages (bounded to 50 docs)
+    const msgPath = `users/${uid}/messages`;
+    const msgQuery = query(collection(db, 'users', uid, 'messages'), orderBy('createdAt', 'asc'), limit(50));
+    const unsubMsgs = onSnapshot(msgQuery, (snap) => {
+      if (!snap.empty) {
+        const msgs = snap.docs.map(d => {
+          const data = d.data();
+          return {
+            id: d.id,
+            role: data.role,
+            content: data.content,
+            timestamp: data.createdAt ? new Date(data.createdAt) : new Date()
+          } as ChatMessage;
+        });
+        setMessages(msgs);
+      }
+    }, (err) => {
+      handleFirestoreError(err, OperationType.LIST, msgPath);
+    });
+
+    return () => {
+      unsubCard();
+      unsubHistory();
+      unsubMsgs();
+    };
+  }, [user?.uid, user?.email]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -337,10 +428,30 @@ export default function App() {
     }
   };
 
-  // SEND OTP HANDLER
+  // Google Sign-In with Firebase Popup
+  const handleGoogleSignIn = async () => {
+    setIsAuthLoading(true);
+    setAuthError('');
+    try {
+      const provider = new GoogleAuthProvider();
+      const result = await signInWithPopup(auth, provider);
+      if (result.user) {
+        await loadOrCreateUserProfile(result.user.uid, result.user.email || '');
+      }
+    } catch (err: any) {
+      if (err.code !== 'auth/popup-closed-by-user') {
+        setAuthError(err.message || 'Google sign-in was canceled or failed');
+      }
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  // SEND OTP / SIGN-IN LINK HANDLER
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAuthSuccessMsg('');
     const cleanEmail = authEmail.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       setAuthError('Please enter a valid email address.');
@@ -349,27 +460,40 @@ export default function App() {
 
     setIsAuthLoading(true);
     try {
-      let code = Math.floor(100000 + Math.random() * 900000).toString();
+      // 1. Dispatch Firebase Auth Email Link
       try {
-        const res = await fetch('/api/rhythm/auth/send-otp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail })
-        });
-        const data = await res.json();
-        if (data.otp) code = data.otp;
-      } catch (e) {
-        console.log('Using local OTP generator');
+        const actionCodeSettings = {
+          url: window.location.origin,
+          handleCodeInApp: true,
+        };
+        window.localStorage.setItem('emailForSignIn', cleanEmail);
+        await sendSignInLinkToEmail(auth, cleanEmail, actionCodeSettings);
+        console.log('[Firebase Auth] Sign-in link sent to', cleanEmail);
+      } catch (fbErr: any) {
+        console.warn('[Firebase Auth Link]:', fbErr.message);
       }
 
-      setDispatchedOtp(code);
-      // Save code in localStorage for verification
-      localStorage.setItem(`rhythm_otp_${cleanEmail}`, code);
+      // 2. Dispatch OTP verification code via backend
+      const res = await fetch('/api/rhythm/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || 'Failed to dispatch verification email');
+      }
+
+      if (data.token) {
+        setVerificationToken(data.token);
+        sessionStorage.setItem('rhythm_auth_token', data.token);
+      }
+      setAuthSuccessMsg(data.message || `A verification email with your sign-in link and 6-digit code was sent to ${cleanEmail}.`);
       setAuthStep('otp');
       setOtpTimer(60);
       setAuthOtp('');
     } catch (err: any) {
-      setAuthError(err.message || 'Failed to send OTP code');
+      setAuthError(err.message || 'Failed to send OTP code to your email');
     } finally {
       setIsAuthLoading(false);
     }
@@ -383,42 +507,57 @@ export default function App() {
     const enteredOtp = authOtp.trim();
 
     if (!enteredOtp || enteredOtp.length !== 6) {
-      setAuthError('Please enter the 6-digit verification code.');
+      setAuthError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+
+    const activeToken = verificationToken || sessionStorage.getItem('rhythm_auth_token');
+    if (!activeToken) {
+      setAuthError('Session expired. Please request a new verification code.');
+      setAuthStep('email');
       return;
     }
 
     setIsAuthLoading(true);
     try {
-      const storedOtp = localStorage.getItem(`rhythm_otp_${cleanEmail}`) || dispatchedOtp;
-      if (enteredOtp !== storedOtp) {
-        throw new Error('Incorrect verification code. Please check and try again.');
+      const res = await fetch('/api/rhythm/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          email: cleanEmail, 
+          otp: enteredOtp, 
+          token: activeToken 
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || 'Incorrect verification code. Please check your inbox.');
       }
 
-      // Check if user profile already exists
-      const existingProfile = localStorage.getItem(`rhythm_profile_${cleanEmail}`);
-      if (existingProfile) {
-        const parsed: UserProfile = JSON.parse(existingProfile);
-        setUser(parsed);
-      } else {
-        // New User -> Move to Onboarding step
-        setAuthStep('onboarding');
-      }
+      // Cleanup verification token
+      sessionStorage.removeItem('rhythm_auth_token');
+      setVerificationToken(null);
+
+      const uid = auth.currentUser?.uid || `usr_${encodeURIComponent(cleanEmail)}`;
+      await loadOrCreateUserProfile(uid, cleanEmail);
     } catch (err: any) {
-      setAuthError(err.message || 'Verification failed');
+      setAuthError(err.message || 'Verification failed. Please check your code.');
     } finally {
       setIsAuthLoading(false);
     }
   };
 
-  // COMPLETE ONBOARDING HANDLER
-  const handleCompleteOnboarding = (e: React.FormEvent) => {
+  // COMPLETE ONBOARDING HANDLER (Saves to Cloud Firestore)
+  const handleCompleteOnboarding = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = authEmail.trim().toLowerCase();
     const h = parseFloat(onboardHeight) || 165;
     const w = parseFloat(onboardWeight) || 56;
     const { bmi, category } = calculateBmi(h, w);
+    const uid = auth.currentUser?.uid || `usr_${encodeURIComponent(cleanEmail)}`;
 
     const newProfile: UserProfile = {
+      uid,
       name: onboardName.trim() || cleanEmail.split('@')[0],
       email: cleanEmail,
       avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(onboardName || cleanEmail)}`,
@@ -435,7 +574,18 @@ export default function App() {
       joinedDate: new Date().toLocaleDateString()
     };
 
+    try {
+      await setDoc(doc(db, 'users', uid), {
+        ...newProfile,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+    } catch (err) {
+      console.warn('Firestore profile write error:', err);
+    }
+
     localStorage.setItem(`rhythm_profile_${cleanEmail}`, JSON.stringify(newProfile));
+    localStorage.setItem('rhythm_current_user', JSON.stringify(newProfile));
     setUser(newProfile);
   };
 
@@ -625,13 +775,26 @@ export default function App() {
     }
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editingField) return;
-    setTodayCard(prev => ({
-      ...prev,
+    const updated = {
+      ...todayCard,
       [editingField]: editValue
-    }));
+    };
+    setTodayCard(updated);
     setEditingField(null);
+
+    const uid = user?.uid || (auth.currentUser ? auth.currentUser.uid : null);
+    if (uid) {
+      try {
+        await setDoc(doc(db, 'users', uid, 'rhythm_cards', TODAY_KEY), {
+          ...updated,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/rhythm_cards/${TODAY_KEY}`);
+      }
+    }
   };
 
   const exportJSON = () => {
@@ -644,15 +807,34 @@ export default function App() {
     downloadAnchor.remove();
   };
 
-  const loadDemoData = () => {
+  const loadDemoData = async () => {
     setHistoryLogs(SAMPLE_DEMO_LOGS);
-    setTodayCard(prev => ({
-      ...prev,
-      somaticMood: prev.somaticMood || 'Calm morning check-in, ready for ballet barre.',
-      waterMl: prev.waterMl || 1750,
-      sleepHours: prev.sleepHours || 8.0,
-      fatFirst: prev.fatFirst || 'Extra virgin olive oil & walnuts (8:30 AM)'
-    }));
+    const updated = {
+      ...todayCard,
+      somaticMood: todayCard.somaticMood || 'Calm morning check-in, ready for ballet barre.',
+      waterMl: todayCard.waterMl || 1750,
+      sleepHours: todayCard.sleepHours || 8.0,
+      fatFirst: todayCard.fatFirst || 'Extra virgin olive oil & walnuts (8:30 AM)'
+    };
+    setTodayCard(updated);
+
+    const uid = user?.uid || (auth.currentUser ? auth.currentUser.uid : null);
+    if (uid) {
+      try {
+        await setDoc(doc(db, 'users', uid, 'rhythm_cards', TODAY_KEY), {
+          ...updated,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        for (const log of SAMPLE_DEMO_LOGS) {
+          await setDoc(doc(db, 'users', uid, 'rhythm_cards', log.date), {
+            ...log,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        }
+      } catch (e) {
+        console.warn('Demo data sync:', e);
+      }
+    }
   };
 
   const clearDemoData = () => {
@@ -737,12 +919,34 @@ export default function App() {
                 disabled={isAuthLoading}
                 className="w-full py-3.5 px-6 rounded-2xl bg-[#C86D51] hover:bg-[#b05b41] disabled:opacity-50 text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center space-x-2 transition"
               >
-                <span>{isAuthLoading ? 'Sending Code...' : 'Send Verification Code'}</span>
+                <span>{isAuthLoading ? 'Sending...' : 'Send Verification Link & Code'}</span>
                 <ArrowRight className="w-4 h-4" />
               </motion.button>
 
+              <div className="relative my-3 flex items-center justify-center">
+                <div className="border-t border-[#E6DDD3] w-full"></div>
+                <span className="bg-[#F3EDE4] px-2 text-[10px] text-[#786B63] uppercase tracking-wider relative z-10">or</span>
+              </div>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={isAuthLoading}
+                className="w-full py-3 px-4 rounded-2xl bg-[#FAF7F2] hover:bg-[#eae0d5] border border-[#E6DDD3] text-[#2C2420] font-semibold text-xs shadow-xs flex items-center justify-center space-x-2.5 transition"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                </svg>
+                <span>Continue with Google</span>
+              </motion.button>
+
               <p className="text-[11px] text-[#786B63] text-center pt-1">
-                We'll email you a one-time verification code. No passwords required.
+                We'll email you a one-time verification link and 6-digit code. No passwords required.
               </p>
             </form>
           )}
@@ -753,22 +957,19 @@ export default function App() {
               <div className="p-3.5 bg-[#FAF7F2] border border-[#E6DDD3] rounded-2xl space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#2C2420]">Code sent to:</span>
-                  <span className="text-[#C86D51] font-medium">{authEmail}</span>
+                  <span className="text-[#C86D51] font-semibold">{authEmail}</span>
                 </div>
-                {dispatchedOtp && (
-                  <div className="pt-1 flex items-center justify-between border-t border-[#E6DDD3]/60">
-                    <span className="text-[11px] text-[#786B63]">Verification Code:</span>
-                    <button
-                      type="button"
-                      onClick={() => setAuthOtp(dispatchedOtp)}
-                      className="text-xs font-mono font-bold text-[#C86D51] bg-[#C86D51]/10 px-2 py-0.5 rounded hover:bg-[#C86D51]/20 transition"
-                      title="Tap to autofill"
-                    >
-                      {dispatchedOtp} (Tap to fill)
-                    </button>
-                  </div>
-                )}
+                <p className="text-[11px] text-[#786B63] pt-0.5 leading-relaxed">
+                  We've sent a 6-digit verification code to your email address. Please check your inbox and spam folder.
+                </p>
               </div>
+
+              {authSuccessMsg && (
+                <div className="p-2.5 bg-[#7A9A7E]/15 border border-[#7A9A7E]/30 text-[#7A9A7E] text-xs rounded-xl flex items-center space-x-2">
+                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  <span>{authSuccessMsg}</span>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1.5">Enter 6-Digit Code</label>
@@ -1661,11 +1862,15 @@ export default function App() {
                 <motion.button
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={() => {
+                  onClick={async () => {
+                    try {
+                      await signOut(auth);
+                    } catch (e) {}
                     setUser(null);
                     setAuthStep('email');
                     setAuthEmail('');
                     setAuthOtp('');
+                    localStorage.removeItem('rhythm_current_user');
                   }}
                   className="w-full py-3.5 px-6 rounded-2xl bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500 hover:text-white text-rose-600 font-semibold text-xs sm:text-sm shadow-sm flex items-center justify-center space-x-2 transition group"
                 >
@@ -1773,9 +1978,20 @@ export default function App() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     localStorage.setItem(`rhythm_profile_${user.email.toLowerCase()}`, JSON.stringify(user));
                     localStorage.setItem('rhythm_current_user', JSON.stringify(user));
+                    const uid = user.uid || (auth.currentUser ? auth.currentUser.uid : null);
+                    if (uid) {
+                      try {
+                        await setDoc(doc(db, 'users', uid), {
+                          ...user,
+                          updatedAt: new Date().toISOString()
+                        }, { merge: true });
+                      } catch (err) {
+                        console.warn('Firestore update profile:', err);
+                      }
+                    }
                     setShowEditProfile(false);
                   }}
                   className="px-4 py-2 rounded-xl bg-[#C86D51] text-white text-xs font-medium"

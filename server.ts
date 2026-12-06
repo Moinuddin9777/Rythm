@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { generateOtp, createVerificationToken, sendOtpEmail, verifyOtpToken } from './api/rhythm/auth/emailService.js';
 
 dotenv.config();
 
@@ -22,9 +23,6 @@ const ai = new GoogleGenAI({
   }
 });
 
-// In-Memory OTP Store: email -> { otp: string, expiresAt: number }
-const otpStore = new Map<string, { otp: string; expiresAt: number }>();
-
 // Security & Moderation Filter for NSFW / Inappropriate Content
 const containsNSFWOrHarmfulContent = (text: string): boolean => {
   if (!text) return false;
@@ -36,54 +34,68 @@ const containsNSFWOrHarmfulContent = (text: string): boolean => {
   return bannedKeywords.some(word => lower.includes(word));
 };
 
-// Auth API: Send Email OTP
-app.post('/api/rhythm/auth/send-otp', (req, res) => {
+// Rate limiting map: email -> lastSentTimestamp
+const otpRateLimitMap = new Map<string, number>();
+
+// Auth API: Send Real Email OTP
+app.post('/api/rhythm/auth/send-otp', async (req, res) => {
   const { email } = req.body || {};
-  if (!email || typeof email !== 'string' || !email.includes('@')) {
-    return res.status(400).json({ error: 'Valid email address is required' });
+  if (!email || typeof email !== 'string' || !email.includes('@') || !email.includes('.')) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  // Generate random 6-digit OTP
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
 
-  otpStore.set(cleanEmail, { otp, expiresAt });
-  console.log(`[Rhythm Auth] Verification code for ${cleanEmail}: ${otp}`);
+  // Rate limit: 60 seconds per email
+  const lastSent = otpRateLimitMap.get(cleanEmail);
+  const now = Date.now();
+  if (lastSent && now - lastSent < 60000) {
+    const waitSecs = Math.ceil((60000 - (now - lastSent)) / 1000);
+    return res.status(429).json({
+      error: `Please wait ${waitSecs} seconds before requesting another code.`
+    });
+  }
 
-  // Return success along with the OTP code so user can verify seamlessly
-  res.json({
-    success: true,
-    message: `Verification code sent to ${cleanEmail}`,
-    otp: otp // Included for instant in-app delivery / preview
-  });
+  try {
+    const otp = generateOtp();
+    const token = createVerificationToken(cleanEmail, otp);
+
+    // Dispatch real email via Resend, SMTP, or configured mailer
+    await sendOtpEmail(cleanEmail, otp);
+    otpRateLimitMap.set(cleanEmail, now);
+
+    console.log(`[Rhythm Auth] Real OTP dispatched to ${cleanEmail}`);
+
+    // Return success WITHOUT exposing the OTP to the client
+    res.json({
+      success: true,
+      message: `A 6-digit verification code has been sent to ${cleanEmail}. Please check your inbox.`,
+      token
+    });
+  } catch (error: any) {
+    console.error('[Rhythm Auth Error]:', error);
+    res.status(500).json({
+      error: error.message || 'Failed to dispatch verification email. Please check server email settings.'
+    });
+  }
 });
 
 // Auth API: Verify Email OTP
 app.post('/api/rhythm/auth/verify-otp', (req, res) => {
-  const { email, otp } = req.body || {};
+  const { email, otp, token } = req.body || {};
   if (!email || !otp) {
-    return res.status(400).json({ error: 'Email and verification code are required' });
+    return res.status(400).json({ error: 'Email and verification code are required.' });
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const record = otpStore.get(cleanEmail);
+  const cleanOtp = otp.toString().trim();
 
-  if (!record) {
-    return res.status(400).json({ error: 'No verification code requested for this email or it has expired.' });
+  const result = verifyOtpToken(cleanEmail, cleanOtp, token);
+
+  if (!result.valid) {
+    return res.status(400).json({ error: result.error || 'Incorrect verification code.' });
   }
 
-  if (Date.now() > record.expiresAt) {
-    otpStore.delete(cleanEmail);
-    return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
-  }
-
-  if (record.otp !== otp.toString().trim()) {
-    return res.status(400).json({ error: 'Incorrect verification code. Please try again.' });
-  }
-
-  // Clear OTP on successful verification
-  otpStore.delete(cleanEmail);
   res.json({ success: true, email: cleanEmail });
 });
 
