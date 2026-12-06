@@ -450,8 +450,16 @@ export default function App() {
         >
           <div className="absolute top-0 right-0 w-48 h-48 bg-[#C86D51]/10 rounded-full blur-3xl pointer-events-none"></div>
 
-          <div className="w-16 h-16 rounded-full bg-[#C86D51]/15 text-[#C86D51] mx-auto flex items-center justify-center shadow-sm">
-            <Heart className="w-8 h-8 fill-[#C86D51]/20" />
+          {/* Botanical Illustration SVG */}
+          <div className="w-20 h-20 rounded-full bg-[#C86D51]/15 text-[#C86D51] mx-auto flex items-center justify-center shadow-sm relative">
+            <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+            </svg>
+            <motion.div
+              animate={{ rotate: 360 }}
+              transition={{ duration: 20, repeat: Infinity, ease: 'linear' }}
+              className="absolute inset-0 border border-dashed border-[#C86D51]/30 rounded-full"
+            />
           </div>
 
           <div className="space-y-2">
@@ -600,15 +608,19 @@ export default function App() {
               className="flex-1 flex flex-col px-4 sm:px-6 pb-4 sm:pb-6 space-y-3.5"
             >
               
-              {/* Hero Vibe of the Day Banner */}
+              {/* Hero Vibe of the Day Banner with Botanical Illustration */}
               <motion.div 
                 initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.4 }}
                 className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#F3EDE4] via-[#F3EDE4] to-[#EAE0D5] border border-[#E6DDD3] p-4 sm:p-5 shadow-sm"
               >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-[#C86D51]/10 rounded-full blur-2xl pointer-events-none"></div>
-                <div className="flex items-start space-x-3 relative z-10">
+                <div className="absolute -right-4 -bottom-4 opacity-10 pointer-events-none">
+                  <svg className="w-36 h-36 text-[#C86D51]" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/>
+                  </svg>
+                </div>
+                <div className="flex items-start space-x-3.5 relative z-10">
                   <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#C86D51] text-white flex items-center justify-center shadow-md flex-shrink-0 mt-0.5">
                     <Zap className="w-4 h-4 sm:w-5 sm:h-5 fill-white/20" />
                   </div>
@@ -1031,10 +1043,15 @@ export default function App() {
               className="flex-1 flex flex-col px-4 sm:px-6 pb-6 space-y-4 overflow-y-auto"
             >
               
-              {/* User Data Card */}
-              <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-5 shadow-sm flex items-center space-x-4">
-                <img src={user.avatar} alt={user.name} className="w-16 h-16 rounded-full object-cover border-2 border-[#C86D51]/30 shadow-sm flex-shrink-0" />
-                <div className="min-w-0 space-y-1">
+              {/* User Data Card with Illustration */}
+              <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-5 shadow-sm flex items-center space-x-4 relative overflow-hidden">
+                <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none">
+                  <svg className="w-32 h-32 text-[#C86D51]" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+                  </svg>
+                </div>
+                <img src={user.avatar} alt={user.name} className="w-16 h-16 rounded-full object-cover border-2 border-[#C86D51]/30 shadow-sm flex-shrink-0 relative z-10" />
+                <div className="min-w-0 space-y-1 relative z-10">
                   <h3 className="font-serif font-bold text-base text-[#2C2420] truncate">{user.name}</h3>
                   <p className="text-xs text-[#786B63] truncate">{user.email}</p>
                   <div className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-[#C86D51]/15 text-[#C86D51] text-[10px] font-semibold">
@@ -1046,18 +1063,18 @@ export default function App() {
 
               {/* Journal Stats Summary */}
               <div className="grid grid-cols-3 gap-3">
-                <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
+                <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Logged Days</span>
                   <p className="font-serif font-bold text-lg text-[#C86D51] mt-1">{historyLogs.length + 1}</p>
-                </div>
-                <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
+                </motion.div>
+                <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Avg Water</span>
                   <p className="font-serif font-bold text-lg text-[#2C2420] mt-1">2.0 L</p>
-                </div>
-                <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
+                </motion.div>
+                <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Avg Sleep</span>
                   <p className="font-serif font-bold text-lg text-[#7A9A7E] mt-1">7.8 h</p>
-                </div>
+                </motion.div>
               </div>
 
               {/* Mood History Overview */}
