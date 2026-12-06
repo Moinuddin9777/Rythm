@@ -1,0 +1,7 @@
+{
+  "name": "Rhythm",
+  "description": "Personal wellness and endometriosis journal web app for dancers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
