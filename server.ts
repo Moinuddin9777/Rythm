@@ -22,6 +22,9 @@ const ai = new GoogleGenAI({
   }
 });
 
+// In-Memory OTP Store: email -> { otp: string, expiresAt: number }
+const otpStore = new Map<string, { otp: string; expiresAt: number }>();
+
 // Security & Moderation Filter for NSFW / Inappropriate Content
 const containsNSFWOrHarmfulContent = (text: string): boolean => {
   if (!text) return false;
@@ -33,13 +36,61 @@ const containsNSFWOrHarmfulContent = (text: string): boolean => {
   return bannedKeywords.some(word => lower.includes(word));
 };
 
-const SYSTEM_PERSONA = `You are Rhythm, a warm, emotionally intelligent, somatic-wise best friend who is deeply supportive. Your friend is a dancer managing endometriosis who wants to work *with* her body's biological nuances rather than fighting it.
-When chatting, always respond with deep warmth, empathy, and practical somatic wisdom. Keep responses concise, uplifting, and supportive.
-`;
+// Auth API: Send Email OTP
+app.post('/api/rhythm/auth/send-otp', (req, res) => {
+  const { email } = req.body || {};
+  if (!email || typeof email !== 'string' || !email.includes('@')) {
+    return res.status(400).json({ error: 'Valid email address is required' });
+  }
 
+  const cleanEmail = email.trim().toLowerCase();
+  // Generate random 6-digit OTP
+  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+
+  otpStore.set(cleanEmail, { otp, expiresAt });
+  console.log(`[Rhythm Auth] Verification code for ${cleanEmail}: ${otp}`);
+
+  // Return success along with the OTP code so user can verify seamlessly
+  res.json({
+    success: true,
+    message: `Verification code sent to ${cleanEmail}`,
+    otp: otp // Included for instant in-app delivery / preview
+  });
+});
+
+// Auth API: Verify Email OTP
+app.post('/api/rhythm/auth/verify-otp', (req, res) => {
+  const { email, otp } = req.body || {};
+  if (!email || !otp) {
+    return res.status(400).json({ error: 'Email and verification code are required' });
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const record = otpStore.get(cleanEmail);
+
+  if (!record) {
+    return res.status(400).json({ error: 'No verification code requested for this email or it has expired.' });
+  }
+
+  if (Date.now() > record.expiresAt) {
+    otpStore.delete(cleanEmail);
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+  }
+
+  if (record.otp !== otp.toString().trim()) {
+    return res.status(400).json({ error: 'Incorrect verification code. Please try again.' });
+  }
+
+  // Clear OTP on successful verification
+  otpStore.delete(cleanEmail);
+  res.json({ success: true, email: cleanEmail });
+});
+
+// Chat Endpoint with Somatic Profile Context
 app.post('/api/rhythm/chat', async (req, res) => {
   try {
-    const { messages } = req.body;
+    const { messages, userProfile } = req.body;
 
     if (!messages || !Array.isArray(messages)) {
       return res.status(400).json({ error: 'Messages required' });
@@ -52,6 +103,22 @@ app.post('/api/rhythm/chat', async (req, res) => {
       });
     }
 
+    const profileContext = userProfile ? `
+User Somatic Profile:
+- Name: ${userProfile.name}
+- Dance Discipline: ${userProfile.danceStyle || 'Dancer'}
+- BMI: ${userProfile.bmi || 'Not specified'} (${userProfile.bmiCategory || 'Normal'})
+- Height: ${userProfile.heightCm || ''} cm, Weight: ${userProfile.weightKg || ''} kg
+- Endometriosis Profile & Symptoms: ${userProfile.endoProfile || 'General pelvic awareness and hormone rhythm'}
+- Daily Water Goal: ${userProfile.waterGoalMl || 2000} ml
+- Sleep Goal: ${userProfile.sleepGoalHours || 8} hours
+- Nutritional & Somatic Focus: ${userProfile.dietaryFocus || 'Anti-inflammatory, fat-first stabilization'}
+` : '';
+
+    const systemInstruction = `You are Rhythm, a warm, emotionally intelligent, somatic-wise best friend who is deeply supportive. Your friend is a dancer managing endometriosis who wants to work *with* her body's biological nuances rather than fighting it.
+${profileContext}
+When chatting, always respond with deep warmth, empathy, and practical somatic wisdom tailored to her dance exertion, BMI, and endometriosis rhythm. Keep responses concise, uplifting, and supportive.`;
+
     const chatHistory = messages.slice(0, -1).map((m: any) => ({
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.content }]
@@ -60,7 +127,7 @@ app.post('/api/rhythm/chat', async (req, res) => {
     const chat = ai.chats.create({
       model: 'gemini-3.1-flash-lite',
       config: {
-        systemInstruction: SYSTEM_PERSONA,
+        systemInstruction: systemInstruction,
       },
       history: chatHistory
     });
@@ -109,9 +176,23 @@ app.post('/api/rhythm/ocr', async (req, res) => {
 
 app.post('/api/rhythm/patterns', async (req, res) => {
   try {
-    const { historyLogs } = req.body;
+    const { historyLogs, userProfile } = req.body;
 
-    const prompt = `Here are recent daily rhythm logs for a dancer with endometriosis:\n${JSON.stringify(historyLogs, null, 2)}\n\nPlease provide exactly 3 gentle, non-medical observations connecting meal timing (Fat First), hydration, sleep, dance exertion, and symptom flare-ups vs. Progress Seen. Be warm, encouraging, and somatic-focused.`;
+    const profileContext = userProfile ? `
+Dancer Profile:
+- Name: ${userProfile.name}
+- Dance Exertion: ${userProfile.danceStyle}
+- BMI: ${userProfile.bmi} (${userProfile.bmiCategory})
+- Endometriosis Focus: ${userProfile.endoProfile}
+- Daily Water Target: ${userProfile.waterGoalMl} ml | Sleep Target: ${userProfile.sleepGoalHours} h
+` : '';
+
+    const prompt = `Here are recent daily rhythm logs for a dancer with endometriosis:
+${profileContext}
+Logs:
+${JSON.stringify(historyLogs, null, 2)}
+
+Please provide exactly 3 gentle, non-medical observations connecting meal timing (Fat First), hydration, sleep, dance exertion, and symptom flare-ups vs. Progress Seen. Be warm, encouraging, and somatic-focused.`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',

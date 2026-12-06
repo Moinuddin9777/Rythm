@@ -8,7 +8,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Heart, Sparkles, Camera, Mic, MicOff, Send, Droplets, Moon, Sun, 
   CheckCircle2, AlertCircle, Download, RotateCcw, ChevronDown, 
-  ChevronUp, Edit3, X, Calendar, ArrowRight, Flame, Smile, ShieldCheck, BarChart2, Zap, LogOut, User, Award, BookOpen, Compass
+  ChevronUp, Edit3, X, Calendar, ArrowRight, Flame, Smile, ShieldCheck, 
+  BarChart2, Zap, LogOut, User, Award, BookOpen, Compass, Mail, KeyRound, Activity
 } from 'lucide-react';
 
 interface RhythmCardData {
@@ -38,7 +39,20 @@ interface UserProfile {
   name: string;
   email: string;
   avatar: string;
+  danceStyle: string;
+  heightCm: number;
+  weightKg: number;
+  bmi: number;
+  bmiCategory: string;
+  endoProfile: string;
+  primarySymptoms: string[];
+  waterGoalMl: number;
+  sleepGoalHours: number;
+  dietaryFocus: string;
+  joinedDate: string;
 }
+
+const TODAY_KEY = new Date().toISOString().split('T')[0];
 
 const DAILY_VIBES = [
   { vibe: '✨ Golden Flow & Grace', quote: 'Your body is your instrument. Tune it with kindness and dance like nobody is watching today!' },
@@ -47,7 +61,7 @@ const DAILY_VIBES = [
   { vibe: '🌿 Grounded & Glowing', quote: 'Listening to your body is your greatest superpower. Make today magical!' }
 ];
 
-const INITIAL_DEMO_LOGS: RhythmCardData[] = [
+const SAMPLE_DEMO_LOGS: RhythmCardData[] = [
   {
     date: new Date(Date.now() - 86400000 * 3).toISOString().split('T')[0],
     somaticMood: 'Gentle and fluid movement in morning technique class.',
@@ -95,22 +109,31 @@ const INITIAL_DEMO_LOGS: RhythmCardData[] = [
   }
 ];
 
-const TODAY_KEY = new Date().toISOString().split('T')[0];
+const createEmptyCard = (dateStr: string): RhythmCardData => ({
+  date: dateStr,
+  somaticMood: '',
+  fatFirst: '',
+  breakfast: '',
+  midMorningSnack: '',
+  lunch: '',
+  eveningSnack: '',
+  dinner: '',
+  mindfulness: '',
+  waterMl: 0,
+  issuesFaced: '',
+  sleepHours: 0,
+  progressSeen: ''
+});
 
-const INITIAL_TODAY_CARD: RhythmCardData = {
-  date: TODAY_KEY,
-  somaticMood: 'Calm morning check-in, ready for ballet barre.',
-  fatFirst: 'Extra virgin olive oil & walnuts (8:30 AM)',
-  breakfast: 'Avocado toast with poached egg',
-  midMorningSnack: 'Peppermint tea',
-  lunch: 'Grilled chicken salad with pumpkin seeds',
-  eveningSnack: 'Bone broth mug',
-  dinner: 'Baked cod with zucchini noodles',
-  mindfulness: '10m morning grounding breathing',
-  waterMl: 1750,
-  issuesFaced: 'None so far.',
-  sleepHours: 8.0,
-  progressSeen: 'Feeling centered and honoring my body pace today.'
+const calculateBmi = (heightCm: number, weightKg: number) => {
+  if (!heightCm || !weightKg || heightCm <= 0 || weightKg <= 0) return { bmi: 0, category: 'Not calculated' };
+  const heightM = heightCm / 100;
+  const bmiVal = Number((weightKg / (heightM * heightM)).toFixed(1));
+  let category = 'Normal range';
+  if (bmiVal < 18.5) category = 'Underweight';
+  else if (bmiVal >= 25 && bmiVal < 30) category = 'Slightly elevated';
+  else if (bmiVal >= 30) category = 'Elevated';
+  return { bmi: bmiVal, category };
 };
 
 const isHarmfulContent = (text: string): boolean => {
@@ -121,46 +144,83 @@ const isHarmfulContent = (text: string): boolean => {
 };
 
 export default function App() {
+  // Session User State
   const [user, setUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem('rhythm_user');
+    const saved = localStorage.getItem('rhythm_current_user');
     return saved ? JSON.parse(saved) : null;
   });
 
-  const [googleEmailInput, setGoogleEmailInput] = useState('');
-  const [googleNameInput, setGoogleNameInput] = useState('');
-  const [isSigningIn, setIsSigningIn] = useState(false);
+  // Auth Flow State
+  const [authStep, setAuthStep] = useState<'email' | 'otp' | 'onboarding'>('email');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authOtp, setAuthOtp] = useState('');
+  const [dispatchedOtp, setDispatchedOtp] = useState<string | null>(null);
+  const [authError, setAuthError] = useState('');
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const [otpTimer, setOtpTimer] = useState(60);
 
+  // Onboarding Form State
+  const [onboardName, setOnboardName] = useState('');
+  const [onboardDanceStyle, setOnboardDanceStyle] = useState('Ballet & Technique');
+  const [onboardHeight, setOnboardHeight] = useState('165');
+  const [onboardWeight, setOnboardWeight] = useState('56');
+  const [onboardEndoProfile, setOnboardEndoProfile] = useState('Endometriosis — Focus on pelvic tension & anti-inflammatory recovery');
+  const [onboardSymptoms, setOnboardSymptoms] = useState<string[]>(['Bloating / Endo-belly', 'Pelvic cramping', 'Rehearsal fatigue']);
+  const [onboardWaterGoal, setOnboardWaterGoal] = useState(2000);
+  const [onboardSleepGoal, setOnboardSleepGoal] = useState(8);
+  const [onboardDietaryFocus, setOnboardDietaryFocus] = useState('Fat-First & Anti-inflammatory');
+
+  // App Tabs State
   const [activeTab, setActiveTab] = useState<'today' | 'history' | 'profile'>('today');
   const [isCardCollapsed, setIsCardCollapsed] = useState(false);
   const [editingField, setEditingField] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<any>('');
-  
+  const [showEditProfile, setShowEditProfile] = useState(false);
+
   const vibeIndex = Math.abs(new Date().getDate()) % DAILY_VIBES.length;
   const currentVibe = DAILY_VIBES[vibeIndex];
 
+  // User-scoped storage keys
+  const userKey = user ? encodeURIComponent(user.email.toLowerCase()) : 'guest';
+  const getStorageKey = (key: string) => `rhythm_user_${userKey}_${key}`;
+
+  // Today's Rhythm Card
   const [todayCard, setTodayCard] = useState<RhythmCardData>(() => {
-    const saved = localStorage.getItem(`rhythm_card_${TODAY_KEY}`);
-    return saved ? JSON.parse(saved) : INITIAL_TODAY_CARD;
+    if (!user) return createEmptyCard(TODAY_KEY);
+    const saved = localStorage.getItem(getStorageKey(`card_${TODAY_KEY}`));
+    return saved ? JSON.parse(saved) : createEmptyCard(TODAY_KEY);
   });
 
+  // History Logs
   const [historyLogs, setHistoryLogs] = useState<RhythmCardData[]>(() => {
-    const saved = localStorage.getItem('rhythm_history_logs');
-    if (saved) return JSON.parse(saved);
-    localStorage.setItem('rhythm_history_logs', JSON.stringify(INITIAL_DEMO_LOGS));
-    return INITIAL_DEMO_LOGS;
+    if (!user) return [];
+    const saved = localStorage.getItem(getStorageKey('history_logs'));
+    return saved ? JSON.parse(saved) : [];
   });
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: '1',
-      role: 'assistant',
-      content: 'Hey love, how is your body feeling today? Tell me about your meals, movement, or any tension—or snap a photo of your notebook page and I\'ll log it for you.',
-      timestamp: new Date()
+  // Chat Messages
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    if (!user) return [];
+    const saved = localStorage.getItem(getStorageKey('messages'));
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return parsed.map((m: any) => ({ ...m, timestamp: new Date(m.timestamp) }));
+      } catch (e) {}
     }
-  ]);
+    const firstName = user?.name ? user.name.split(' ')[0] : 'love';
+    return [
+      {
+        id: '1',
+        role: 'assistant',
+        content: `Hey ${firstName}, how is your body feeling today? Tell me about your meals, movement, or any tension—or snap a photo of your notebook page and I'll log it for you. 🤍`,
+        timestamp: new Date()
+      }
+    ];
+  });
+
   const [inputMessage, setInputMessage] = useState('');
   const [isChatLoading, setIsChatLoading] = useState(false);
-
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
 
@@ -170,21 +230,58 @@ export default function App() {
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Sync session user
   useEffect(() => {
     if (user) {
-      localStorage.setItem('rhythm_user', JSON.stringify(user));
+      localStorage.setItem('rhythm_current_user', JSON.stringify(user));
+      // Save/update user profile in registry
+      localStorage.setItem(`rhythm_profile_${user.email.toLowerCase()}`, JSON.stringify(user));
+      // Load user card
+      const savedCard = localStorage.getItem(getStorageKey(`card_${TODAY_KEY}`));
+      setTodayCard(savedCard ? JSON.parse(savedCard) : createEmptyCard(TODAY_KEY));
+      // Load user history
+      const savedHistory = localStorage.getItem(getStorageKey('history_logs'));
+      setHistoryLogs(savedHistory ? JSON.parse(savedHistory) : []);
+      // Load user chat
+      const savedMessages = localStorage.getItem(getStorageKey('messages'));
+      if (savedMessages) {
+        try {
+          const parsed = JSON.parse(savedMessages);
+          setMessages(parsed.map((m: any) => ({ ...m, timestamp: new Date(m.timestamp) })));
+        } catch (e) {}
+      } else {
+        const firstName = user.name ? user.name.split(' ')[0] : 'love';
+        setMessages([
+          {
+            id: '1',
+            role: 'assistant',
+            content: `Hey ${firstName}, how is your body feeling today? Tell me about your meals, movement, or any tension—or snap a photo of your notebook page and I'll log it for you. 🤍`,
+            timestamp: new Date()
+          }
+        ]);
+      }
     } else {
-      localStorage.removeItem('rhythm_user');
+      localStorage.removeItem('rhythm_current_user');
     }
-  }, [user]);
+  }, [user?.email]);
 
   useEffect(() => {
-    localStorage.setItem(`rhythm_card_${TODAY_KEY}`, JSON.stringify(todayCard));
-  }, [todayCard]);
+    if (user) {
+      localStorage.setItem(getStorageKey(`card_${TODAY_KEY}`), JSON.stringify(todayCard));
+    }
+  }, [todayCard, user]);
 
   useEffect(() => {
-    localStorage.setItem('rhythm_history_logs', JSON.stringify(historyLogs));
-  }, [historyLogs]);
+    if (user) {
+      localStorage.setItem(getStorageKey('history_logs'), JSON.stringify(historyLogs));
+    }
+  }, [historyLogs, user]);
+
+  useEffect(() => {
+    if (user && messages.length > 0) {
+      localStorage.setItem(getStorageKey('messages'), JSON.stringify(messages));
+    }
+  }, [messages, user]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -192,6 +289,15 @@ export default function App() {
     }
   }, [messages, isChatLoading]);
 
+  // OTP Countdown timer
+  useEffect(() => {
+    if (authStep === 'otp' && otpTimer > 0) {
+      const timer = setInterval(() => setOtpTimer(t => t - 1), 1000);
+      return () => clearInterval(timer);
+    }
+  }, [authStep, otpTimer]);
+
+  // Voice dictation setup
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (SpeechRecognition) {
@@ -231,6 +337,109 @@ export default function App() {
     }
   };
 
+  // SEND OTP HANDLER
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    const cleanEmail = authEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+
+    setIsAuthLoading(true);
+    try {
+      let code = Math.floor(100000 + Math.random() * 900000).toString();
+      try {
+        const res = await fetch('/api/rhythm/auth/send-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: cleanEmail })
+        });
+        const data = await res.json();
+        if (data.otp) code = data.otp;
+      } catch (e) {
+        console.log('Using local OTP generator');
+      }
+
+      setDispatchedOtp(code);
+      // Save code in localStorage for verification
+      localStorage.setItem(`rhythm_otp_${cleanEmail}`, code);
+      setAuthStep('otp');
+      setOtpTimer(60);
+      setAuthOtp('');
+    } catch (err: any) {
+      setAuthError(err.message || 'Failed to send OTP code');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  // VERIFY OTP HANDLER
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    const cleanEmail = authEmail.trim().toLowerCase();
+    const enteredOtp = authOtp.trim();
+
+    if (!enteredOtp || enteredOtp.length !== 6) {
+      setAuthError('Please enter the 6-digit verification code.');
+      return;
+    }
+
+    setIsAuthLoading(true);
+    try {
+      const storedOtp = localStorage.getItem(`rhythm_otp_${cleanEmail}`) || dispatchedOtp;
+      if (enteredOtp !== storedOtp) {
+        throw new Error('Incorrect verification code. Please check and try again.');
+      }
+
+      // Check if user profile already exists
+      const existingProfile = localStorage.getItem(`rhythm_profile_${cleanEmail}`);
+      if (existingProfile) {
+        const parsed: UserProfile = JSON.parse(existingProfile);
+        setUser(parsed);
+      } else {
+        // New User -> Move to Onboarding step
+        setAuthStep('onboarding');
+      }
+    } catch (err: any) {
+      setAuthError(err.message || 'Verification failed');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  // COMPLETE ONBOARDING HANDLER
+  const handleCompleteOnboarding = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = authEmail.trim().toLowerCase();
+    const h = parseFloat(onboardHeight) || 165;
+    const w = parseFloat(onboardWeight) || 56;
+    const { bmi, category } = calculateBmi(h, w);
+
+    const newProfile: UserProfile = {
+      name: onboardName.trim() || cleanEmail.split('@')[0],
+      email: cleanEmail,
+      avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(onboardName || cleanEmail)}`,
+      danceStyle: onboardDanceStyle,
+      heightCm: h,
+      weightKg: w,
+      bmi: bmi,
+      bmiCategory: category,
+      endoProfile: onboardEndoProfile,
+      primarySymptoms: onboardSymptoms,
+      waterGoalMl: onboardWaterGoal,
+      sleepGoalHours: onboardSleepGoal,
+      dietaryFocus: onboardDietaryFocus,
+      joinedDate: new Date().toLocaleDateString()
+    };
+
+    localStorage.setItem(`rhythm_profile_${cleanEmail}`, JSON.stringify(newProfile));
+    setUser(newProfile);
+  };
+
+  // Local extraction fallback
   const applyLocalExtraction = (text: string) => {
     const lower = text.toLowerCase();
     setTodayCard(prev => {
@@ -310,7 +519,8 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: [...messages, userMsg].map(m => ({ role: m.role, content: m.content }))
+          messages: [...messages, userMsg].map(m => ({ role: m.role, content: m.content })),
+          userProfile: user
         })
       });
       const data = await res.json();
@@ -399,7 +609,7 @@ export default function App() {
       const res = await fetch('/api/rhythm/patterns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ historyLogs: [todayCard, ...historyLogs] })
+        body: JSON.stringify({ historyLogs: [todayCard, ...historyLogs], userProfile: user })
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -434,35 +644,39 @@ export default function App() {
     downloadAnchor.remove();
   };
 
-  const resetDemoData = () => {
-    if (window.confirm('Reset history logs to demo sample data?')) {
-      setHistoryLogs(INITIAL_DEMO_LOGS);
-      localStorage.setItem('rhythm_history_logs', JSON.stringify(INITIAL_DEMO_LOGS));
-    }
+  const loadDemoData = () => {
+    setHistoryLogs(SAMPLE_DEMO_LOGS);
+    setTodayCard(prev => ({
+      ...prev,
+      somaticMood: prev.somaticMood || 'Calm morning check-in, ready for ballet barre.',
+      waterMl: prev.waterMl || 1750,
+      sleepHours: prev.sleepHours || 8.0,
+      fatFirst: prev.fatFirst || 'Extra virgin olive oil & walnuts (8:30 AM)'
+    }));
   };
 
-  const allLogs = [todayCard, ...historyLogs].slice().reverse();
+  const clearDemoData = () => {
+    setHistoryLogs([]);
+    setTodayCard(createEmptyCard(TODAY_KEY));
+  };
 
+  // Real statistics calculated from user's logs
+  const activeUserLogs = [todayCard, ...historyLogs].filter(
+    l => l.somaticMood || l.waterMl > 0 || l.sleepHours > 0 || l.fatFirst || l.breakfast || l.progressSeen
+  );
+  const totalLoggedDays = activeUserLogs.length;
+  const avgWater = totalLoggedDays > 0 
+    ? (activeUserLogs.reduce((acc, l) => acc + l.waterMl, 0) / totalLoggedDays / 1000).toFixed(1) + ' L' 
+    : '0 L';
+  const avgSleep = totalLoggedDays > 0 
+    ? (activeUserLogs.reduce((acc, l) => acc + l.sleepHours, 0) / totalLoggedDays).toFixed(1) + ' h' 
+    : '0 h';
+
+  const chartLogs = [todayCard, ...historyLogs].filter(l => l.waterMl > 0 || l.sleepHours > 0).slice().reverse();
+
+  // AUTH VIEW (Email + OTP + Comprehensive Onboarding)
   if (!user) {
-    const handleGoogleAuthSubmit = (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!googleEmailInput.trim()) {
-        alert('Please enter your Google email address.');
-        return;
-      }
-      setIsSigningIn(true);
-      setTimeout(() => {
-        const namePart = googleEmailInput.split('@')[0];
-        const formattedName = namePart.charAt(0).toUpperCase() + namePart.slice(1);
-        const newUser: UserProfile = {
-          name: googleNameInput.trim() || formattedName,
-          email: googleEmailInput.trim(),
-          avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(googleEmailInput)}`
-        };
-        setUser(newUser);
-        setIsSigningIn(false);
-      }, 600);
-    };
+    const liveCalculatedBmi = calculateBmi(parseFloat(onboardHeight) || 0, parseFloat(onboardWeight) || 0);
 
     return (
       <div className="min-h-screen bg-[#FAF7F2] text-[#2C2420] font-sans flex items-center justify-center p-4 sm:p-6 antialiased selection:bg-[#C86D51]/20">
@@ -474,70 +688,296 @@ export default function App() {
         >
           <div className="absolute top-0 right-0 w-48 h-48 bg-[#C86D51]/10 rounded-full blur-3xl pointer-events-none"></div>
 
-          {/* Botanical Illustration SVG */}
-          <div className="w-20 h-20 rounded-full bg-[#C86D51]/15 text-[#C86D51] mx-auto flex items-center justify-center shadow-sm relative">
-            <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-            </svg>
+          {/* Botanical Illustration Header */}
+          <div className="w-16 h-16 rounded-full bg-[#C86D51]/15 text-[#C86D51] mx-auto flex items-center justify-center shadow-sm relative">
+            <Heart className="w-8 h-8 fill-[#C86D51]/20" />
             <motion.div
               animate={{ rotate: 360 }}
-              transition={{ duration: 20, repeat: Infinity, ease: 'linear' }}
+              transition={{ duration: 25, repeat: Infinity, ease: 'linear' }}
               className="absolute inset-0 border border-dashed border-[#C86D51]/30 rounded-full"
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <h1 className="font-serif text-2xl sm:text-3xl font-bold tracking-tight text-[#2C2420]">Rhythm</h1>
             <p className="text-xs sm:text-sm text-[#786B63] max-w-xs mx-auto leading-relaxed">
-              Sign in with your Google account to access your personal somatic wellness & endometriosis rhythm journal.
+              Your personal somatic wellness & endometriosis companion for dancers.
             </p>
           </div>
 
-          <form onSubmit={handleGoogleAuthSubmit} className="space-y-3.5 pt-2 text-left">
-            <div>
-              <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Your Name (Optional)</label>
-              <input
-                type="text"
-                value={googleNameInput}
-                onChange={(e) => setGoogleNameInput(e.target.value)}
-                placeholder="E.g. Maya Lin"
-                className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-4 py-3 text-xs sm:text-sm text-[#2C2420] focus:outline-none focus:border-[#C86D51] transition"
-              />
+          {authError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center space-x-2 text-left">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{authError}</span>
             </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Google Email Address *</label>
-              <input
-                type="email"
-                required
-                value={googleEmailInput}
-                onChange={(e) => setGoogleEmailInput(e.target.value)}
-                placeholder="your.name@gmail.com"
-                className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-4 py-3 text-xs sm:text-sm text-[#2C2420] focus:outline-none focus:border-[#C86D51] transition"
-              />
-            </div>
+          )}
 
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              type="submit"
-              disabled={isSigningIn}
-              className="w-full py-3.5 px-6 rounded-2xl bg-[#C86D51] hover:bg-[#b05b41] text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center space-x-3 transition group mt-2"
-            >
-              <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24">
-                <path fill="#ffffff" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-              </svg>
-              <span>{isSigningIn ? 'Signing in with Google...' : 'Continue with Google SSO'}</span>
-            </motion.button>
-          </form>
+          {/* STEP 1: ENTER EMAIL */}
+          {authStep === 'email' && (
+            <form onSubmit={handleSendOtp} className="space-y-4 pt-1 text-left">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1.5">Your Email Address</label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#786B63] absolute left-3.5 top-3.5" />
+                  <input
+                    type="email"
+                    required
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="dancer@example.com"
+                    className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl pl-10 pr-4 py-3 text-xs sm:text-sm text-[#2C2420] focus:outline-none focus:border-[#C86D51] transition shadow-xs"
+                  />
+                </div>
+              </div>
 
-          <p className="text-[11px] text-[#786B63] pt-1">
-            Secure, private, production-ready Google authentication protecting your personal rhythms.
-          </p>
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                type="submit"
+                disabled={isAuthLoading}
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#C86D51] hover:bg-[#b05b41] disabled:opacity-50 text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center space-x-2 transition"
+              >
+                <span>{isAuthLoading ? 'Sending Code...' : 'Send Verification Code'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </motion.button>
+
+              <p className="text-[11px] text-[#786B63] text-center pt-1">
+                We'll email you a one-time verification code. No passwords required.
+              </p>
+            </form>
+          )}
+
+          {/* STEP 2: ENTER OTP */}
+          {authStep === 'otp' && (
+            <form onSubmit={handleVerifyOtp} className="space-y-4 pt-1 text-left">
+              <div className="p-3.5 bg-[#FAF7F2] border border-[#E6DDD3] rounded-2xl space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#2C2420]">Code sent to:</span>
+                  <span className="text-[#C86D51] font-medium">{authEmail}</span>
+                </div>
+                {dispatchedOtp && (
+                  <div className="pt-1 flex items-center justify-between border-t border-[#E6DDD3]/60">
+                    <span className="text-[11px] text-[#786B63]">Verification Code:</span>
+                    <button
+                      type="button"
+                      onClick={() => setAuthOtp(dispatchedOtp)}
+                      className="text-xs font-mono font-bold text-[#C86D51] bg-[#C86D51]/10 px-2 py-0.5 rounded hover:bg-[#C86D51]/20 transition"
+                      title="Tap to autofill"
+                    >
+                      {dispatchedOtp} (Tap to fill)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1.5">Enter 6-Digit Code</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-[#786B63] absolute left-3.5 top-3.5" />
+                  <input
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={authOtp}
+                    onChange={(e) => setAuthOtp(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl pl-10 pr-4 py-3 text-base font-mono tracking-widest text-[#2C2420] focus:outline-none focus:border-[#C86D51] transition shadow-xs"
+                  />
+                </div>
+              </div>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                type="submit"
+                disabled={isAuthLoading || authOtp.length !== 6}
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#C86D51] hover:bg-[#b05b41] disabled:opacity-50 text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center space-x-2 transition"
+              >
+                <span>{isAuthLoading ? 'Verifying...' : 'Verify Code & Sign In'}</span>
+                <CheckCircle2 className="w-4 h-4" />
+              </motion.button>
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setAuthStep('email'); setAuthError(''); }}
+                  className="text-[#786B63] hover:text-[#2C2420] underline transition"
+                >
+                  Change email
+                </button>
+                <button
+                  type="button"
+                  disabled={otpTimer > 0}
+                  onClick={handleSendOtp}
+                  className={`transition ${otpTimer > 0 ? 'text-[#786B63]/60 cursor-not-allowed' : 'text-[#C86D51] font-semibold hover:underline'}`}
+                >
+                  {otpTimer > 0 ? `Resend code in ${otpTimer}s` : 'Resend Code'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* STEP 3: COMPREHENSIVE NEW USER ONBOARDING */}
+          {authStep === 'onboarding' && (
+            <form onSubmit={handleCompleteOnboarding} className="space-y-4 pt-1 text-left max-h-[70vh] overflow-y-auto pr-1">
+              <div className="p-3 bg-[#7A9A7E]/10 border border-[#7A9A7E]/30 rounded-2xl">
+                <span className="text-xs font-serif font-bold text-[#7A9A7E] block">✨ New Dancer Welcome</span>
+                <p className="text-[11px] text-[#786B63] leading-relaxed">
+                  Let's personalize your somatic baseline, BMI, and endometriosis recovery goals for accurate AI insights.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Your Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={onboardName}
+                  onChange={(e) => setOnboardName(e.target.value)}
+                  placeholder="E.g. Elena Rostova"
+                  className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-3.5 py-2.5 text-xs text-[#2C2420] focus:outline-none focus:border-[#C86D51]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Dance Discipline / Exertion</label>
+                <select
+                  value={onboardDanceStyle}
+                  onChange={(e) => setOnboardDanceStyle(e.target.value)}
+                  className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-3.5 py-2.5 text-xs text-[#2C2420] focus:outline-none focus:border-[#C86D51]"
+                >
+                  <option value="Ballet & Technique">Ballet & Classical Technique</option>
+                  <option value="Contemporary & Floorwork">Contemporary & Somatic Floorwork</option>
+                  <option value="Commercial & Hip-Hop">Commercial / Hip-Hop & High Cardio</option>
+                  <option value="Musical Theater & Jazz">Musical Theater & Jazz</option>
+                  <option value="Recreational / Yoga Movement">Gentle Yoga, Pilates & Somatic Stretch</option>
+                </select>
+              </div>
+
+              {/* Height, Weight & Live BMI */}
+              <div className="p-3 bg-[#FAF7F2] border border-[#E6DDD3] rounded-2xl space-y-2.5">
+                <span className="text-[11px] font-semibold text-[#786B63] uppercase tracking-wider block">Physical Metrics & Live BMI</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] text-[#786B63] block mb-0.5">Height (cm)</label>
+                    <input
+                      type="number"
+                      value={onboardHeight}
+                      onChange={(e) => setOnboardHeight(e.target.value)}
+                      placeholder="165"
+                      className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-lg px-2.5 py-1.5 text-xs text-[#2C2420]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[#786B63] block mb-0.5">Weight (kg)</label>
+                    <input
+                      type="number"
+                      value={onboardWeight}
+                      onChange={(e) => setOnboardWeight(e.target.value)}
+                      placeholder="56"
+                      className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-lg px-2.5 py-1.5 text-xs text-[#2C2420]"
+                    />
+                  </div>
+                </div>
+
+                {liveCalculatedBmi.bmi > 0 && (
+                  <div className="flex items-center justify-between text-xs pt-1 border-t border-[#E6DDD3]/60">
+                    <span className="text-[#786B63] text-[11px]">Calculated BMI:</span>
+                    <span className="font-bold text-[#7A9A7E] bg-[#7A9A7E]/15 px-2 py-0.5 rounded-full text-[10px]">
+                      {liveCalculatedBmi.bmi} ({liveCalculatedBmi.category})
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Endometriosis & Symptoms */}
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Primary Endometriosis Nuances</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    'Bloating / Endo-belly',
+                    'Pelvic cramping',
+                    'Rehearsal fatigue',
+                    'Lower back tension',
+                    'Digestion sensitivity',
+                    'Hormonal cycle shifts'
+                  ].map(s => (
+                    <button
+                      type="button"
+                      key={s}
+                      onClick={() => {
+                        setOnboardSymptoms(prev => 
+                          prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]
+                        );
+                      }}
+                      className={`p-2 rounded-lg text-[10px] font-medium border text-left transition ${
+                        onboardSymptoms.includes(s)
+                          ? 'bg-[#C86D51] text-white border-[#C86D51]'
+                          : 'bg-[#FAF7F2] text-[#786B63] border-[#E6DDD3] hover:border-[#C86D51]'
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Water & Sleep Targets */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block mb-1">Water Goal (ml)</label>
+                  <input
+                    type="number"
+                    step={250}
+                    value={onboardWaterGoal}
+                    onChange={(e) => setOnboardWaterGoal(parseInt(e.target.value) || 2000)}
+                    className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-3 py-2 text-xs text-[#2C2420]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block mb-1">Sleep Goal (hrs)</label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    value={onboardSleepGoal}
+                    onChange={(e) => setOnboardSleepGoal(parseFloat(e.target.value) || 8)}
+                    className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-3 py-2 text-xs text-[#2C2420]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#786B63] uppercase tracking-wider mb-1">Nutritional Focus</label>
+                <select
+                  value={onboardDietaryFocus}
+                  onChange={(e) => setOnboardDietaryFocus(e.target.value)}
+                  className="w-full bg-[#FAF7F2] border border-[#E6DDD3] rounded-xl px-3.5 py-2.5 text-xs text-[#2C2420] focus:outline-none focus:border-[#C86D51]"
+                >
+                  <option value="Fat-First & Anti-inflammatory">Fat-First & Anti-inflammatory</option>
+                  <option value="Gluten-Free & Gentle Digestion">Gluten-Free & Gentle Digestion</option>
+                  <option value="Whole Foods & Sustained Stamina">Whole Foods & Sustained Stamina</option>
+                  <option value="Blood Sugar Stability Focus">Blood Sugar Stability Focus</option>
+                </select>
+              </div>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                type="submit"
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#C86D51] hover:bg-[#b05b41] text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center space-x-2 transition mt-2"
+              >
+                <span>Save Somatic Profile & Enter Sanctuary</span>
+                <Heart className="w-4 h-4 fill-white/20" />
+              </motion.button>
+            </form>
+          )}
+
         </motion.div>
       </div>
     );
   }
 
+  // MAIN APP VIEW
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#2C2420] font-sans flex flex-col antialiased selection:bg-[#C86D51]/25">
       
@@ -582,7 +1022,7 @@ export default function App() {
               <span className="hidden xs:inline">Export</span>
             </motion.button>
 
-            {/* Profile quick icon */}
+            {/* Profile Tab trigger */}
             <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
@@ -645,18 +1085,13 @@ export default function App() {
               className="flex-1 flex flex-col px-4 sm:px-6 pb-4 sm:pb-6 space-y-3.5"
             >
               
-              {/* Hero Vibe of the Day Banner with Botanical Illustration */}
+              {/* Hero Vibe Banner */}
               <motion.div 
                 initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.4 }}
                 className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#F3EDE4] via-[#F3EDE4] to-[#EAE0D5] border border-[#E6DDD3] p-4 sm:p-5 shadow-sm"
               >
-                <div className="absolute -right-4 -bottom-4 opacity-10 pointer-events-none">
-                  <svg className="w-36 h-36 text-[#C86D51]" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/>
-                  </svg>
-                </div>
                 <div className="flex items-start space-x-3.5 relative z-10">
                   <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#C86D51] text-white flex items-center justify-center shadow-md flex-shrink-0 mt-0.5">
                     <Zap className="w-4 h-4 sm:w-5 sm:h-5 fill-white/20" />
@@ -713,7 +1148,7 @@ export default function App() {
                             onClick={() => { setEditingField('somaticMood'); setEditValue(todayCard.somaticMood); }}
                             className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] hover:border-[#C86D51] cursor-pointer text-[#2C2420] flex items-center justify-between shadow-xs transition"
                           >
-                            <span className="break-words pr-2">{todayCard.somaticMood || 'Tap to add somatic check-in...'}</span>
+                            <span className="break-words pr-2">{todayCard.somaticMood || 'Tap to record your morning somatic check-in...'}</span>
                             <Edit3 className="w-3.5 h-3.5 text-[#786B63] opacity-50 group-hover:opacity-100 flex-shrink-0" />
                           </motion.div>
                         </div>
@@ -738,7 +1173,7 @@ export default function App() {
                               >
                                 <div className="min-w-0 pr-2">
                                   <span className="text-[10px] font-bold text-[#C86D51] mr-1.5">{m.label}:</span>
-                                  <span className="text-[#2C2420] break-words">{(todayCard as any)[m.key] || 'Not logged'}</span>
+                                  <span className="text-[#2C2420] break-words">{(todayCard as any)[m.key] || 'Not logged yet'}</span>
                                 </div>
                                 <Edit3 className="w-3 h-3 text-[#786B63] opacity-40 flex-shrink-0" />
                               </motion.div>
@@ -753,13 +1188,13 @@ export default function App() {
                             onClick={() => { setEditingField('mindfulness'); setEditValue(todayCard.mindfulness); }}
                             className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] hover:border-[#C86D51] cursor-pointer shadow-xs transition"
                           >
-                            <span className="font-semibold text-[#786B63] uppercase tracking-wider text-[10px] block mb-1">Mindfulness</span>
-                            <p className="text-[#2C2420] font-medium break-words">{todayCard.mindfulness || 'Add practice'}</p>
+                            <span className="font-semibold text-[#786B63] uppercase tracking-wider text-[10px] block mb-1">Mindfulness Practice</span>
+                            <p className="text-[#2C2420] font-medium break-words">{todayCard.mindfulness || 'Tap to add practice'}</p>
                           </motion.div>
 
                           <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] flex flex-col justify-between shadow-xs">
                             <div className="flex items-center justify-between">
-                              <span className="font-semibold text-[#786B63] uppercase tracking-wider text-[10px]">Water Intake</span>
+                              <span className="font-semibold text-[#786B63] uppercase tracking-wider text-[10px]">Water (Target: {user.waterGoalMl}ml)</span>
                               <motion.button
                                 whileHover={{ scale: 1.05 }}
                                 whileTap={{ scale: 0.92 }}
@@ -790,7 +1225,7 @@ export default function App() {
                             className="p-2.5 rounded-xl bg-[#7A9A7E]/10 border border-[#7A9A7E]/30 hover:border-[#7A9A7E] cursor-pointer shadow-xs"
                           >
                             <span className="font-semibold text-[#7A9A7E] uppercase tracking-wider text-[10px] block mb-0.5">✨ Progress Seen (Sage Highlight)</span>
-                            <p className="text-[#2C2420] font-medium break-words">{todayCard.progressSeen || 'Celebrating small biological wins'}</p>
+                            <p className="text-[#2C2420] font-medium break-words">{todayCard.progressSeen || 'Tap to celebrate small biological wins'}</p>
                           </motion.div>
                         </div>
 
@@ -906,71 +1341,73 @@ export default function App() {
               className="flex-1 flex flex-col px-4 sm:px-6 pb-4 sm:pb-6 space-y-4 overflow-y-auto"
             >
               
-              {/* Progress Charts Section */}
-              <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
-                <div className="flex items-center space-x-2">
-                  <BarChart2 className="w-4 h-4 text-[#C86D51]" />
-                  <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Progress & Vital Trends</h3>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {/* Water Chart */}
-                  <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E6DDD3] space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[#786B63]">Water (ml)</span>
-                      <span className="text-[#C86D51] font-bold">Goal: 2000ml</span>
-                    </div>
-                    <div className="h-20 sm:h-24 flex items-end justify-between space-x-1 pt-2">
-                      {allLogs.map((log, i) => {
-                        const maxW = 3000;
-                        const heightPct = Math.min(100, Math.max(15, (log.waterMl / maxW) * 100));
-                        return (
-                          <div key={i} className="flex-1 flex flex-col items-center h-full justify-end group relative">
-                            <div className="absolute -top-7 bg-[#2C2420] text-white text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition whitespace-nowrap z-10">
-                              {log.waterMl}ml ({log.date.slice(5)})
-                            </div>
-                            <motion.div
-                              initial={{ height: 0 }}
-                              animate={{ height: `${heightPct}%` }}
-                              transition={{ duration: 0.5, delay: i * 0.1 }}
-                              className="w-full bg-[#C86D51]/80 hover:bg-[#C86D51] rounded-t-sm transition"
-                            />
-                            <span className="text-[9px] text-[#786B63] mt-1">{log.date.slice(8)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
+              {/* Progress Charts Section (Only shown when there are logs) */}
+              {chartLogs.length > 0 && (
+                <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+                  <div className="flex items-center space-x-2">
+                    <BarChart2 className="w-4 h-4 text-[#C86D51]" />
+                    <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Progress & Vital Trends</h3>
                   </div>
 
-                  {/* Sleep Chart */}
-                  <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E6DDD3] space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[#786B63]">Sleep (Hours)</span>
-                      <span className="text-[#7A9A7E] font-bold">Goal: 8h</span>
-                    </div>
-                    <div className="h-20 sm:h-24 flex items-end justify-between space-x-1 pt-2">
-                      {allLogs.map((log, i) => {
-                        const maxH = 10;
-                        const heightPct = Math.min(100, Math.max(15, (log.sleepHours / maxH) * 100));
-                        return (
-                          <div key={i} className="flex-1 flex flex-col items-center h-full justify-end group relative">
-                            <div className="absolute -top-7 bg-[#2C2420] text-white text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition whitespace-nowrap z-10">
-                              {log.sleepHours}h ({log.date.slice(5)})
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {/* Water Chart */}
+                    <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E6DDD3] space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[#786B63]">Water (ml)</span>
+                        <span className="text-[#C86D51] font-bold">Goal: {user.waterGoalMl}ml</span>
+                      </div>
+                      <div className="h-20 sm:h-24 flex items-end justify-between space-x-1 pt-2">
+                        {chartLogs.map((log, i) => {
+                          const maxW = Math.max(3000, user.waterGoalMl);
+                          const heightPct = Math.min(100, Math.max(15, (log.waterMl / maxW) * 100));
+                          return (
+                            <div key={i} className="flex-1 flex flex-col items-center h-full justify-end group relative">
+                              <div className="absolute -top-7 bg-[#2C2420] text-white text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition whitespace-nowrap z-10">
+                                {log.waterMl}ml ({log.date.slice(5)})
+                              </div>
+                              <motion.div
+                                initial={{ height: 0 }}
+                                animate={{ height: `${heightPct}%` }}
+                                transition={{ duration: 0.5, delay: i * 0.1 }}
+                                className="w-full bg-[#C86D51]/80 hover:bg-[#C86D51] rounded-t-sm transition"
+                              />
+                              <span className="text-[9px] text-[#786B63] mt-1">{log.date.slice(8)}</span>
                             </div>
-                            <motion.div
-                              initial={{ height: 0 }}
-                              animate={{ height: `${heightPct}%` }}
-                              transition={{ duration: 0.5, delay: i * 0.1 }}
-                              className="w-full bg-[#7A9A7E]/80 hover:bg-[#7A9A7E] rounded-t-sm transition"
-                            />
-                            <span className="text-[9px] text-[#786B63] mt-1">{log.date.slice(8)}</span>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Sleep Chart */}
+                    <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E6DDD3] space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[#786B63]">Sleep (Hours)</span>
+                        <span className="text-[#7A9A7E] font-bold">Goal: {user.sleepGoalHours}h</span>
+                      </div>
+                      <div className="h-20 sm:h-24 flex items-end justify-between space-x-1 pt-2">
+                        {chartLogs.map((log, i) => {
+                          const maxH = 10;
+                          const heightPct = Math.min(100, Math.max(15, (log.sleepHours / maxH) * 100));
+                          return (
+                            <div key={i} className="flex-1 flex flex-col items-center h-full justify-end group relative">
+                              <div className="absolute -top-7 bg-[#2C2420] text-white text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition whitespace-nowrap z-10">
+                                {log.sleepHours}h ({log.date.slice(5)})
+                              </div>
+                              <motion.div
+                                initial={{ height: 0 }}
+                                animate={{ height: `${heightPct}%` }}
+                                transition={{ duration: 0.5, delay: i * 0.1 }}
+                                className="w-full bg-[#7A9A7E]/80 hover:bg-[#7A9A7E] rounded-t-sm transition"
+                              />
+                              <span className="text-[9px] text-[#786B63] mt-1">{log.date.slice(8)}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Pattern Insights Box */}
               <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
@@ -986,7 +1423,7 @@ export default function App() {
                     disabled={isPatternsLoading}
                     className="px-3 py-1.5 rounded-xl bg-[#7A9A7E] hover:bg-[#68856c] disabled:opacity-50 text-white text-xs font-medium transition shadow-sm"
                   >
-                    {isPatternsLoading ? 'Analyzing...' : 'Generate 7-Day Insights'}
+                    {isPatternsLoading ? 'Analyzing...' : 'Generate Somatic Insights'}
                   </motion.button>
                 </div>
 
@@ -1005,7 +1442,7 @@ export default function App() {
 
                 {!patternInsights && (
                   <p className="text-xs text-[#786B63]">
-                    Click to connect your last 7 days of meal timing (Fat First), hydration, and dance exertion with your somatic progress.
+                    Click to connect your daily meal timing (Fat First), hydration, and {user.danceStyle} exertion with your endometriosis rhythm.
                   </p>
                 )}
               </div>
@@ -1014,55 +1451,84 @@ export default function App() {
               <div className="flex items-center justify-between">
                 <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Past Journal Entries</h3>
                 <div className="flex items-center space-x-2">
-                  <button
-                    onClick={resetDemoData}
-                    className="text-[11px] text-[#786B63] hover:text-[#2C2420] underline transition"
-                  >
-                    Reset Demo Data
-                  </button>
+                  {historyLogs.length > 0 ? (
+                    <button
+                      onClick={clearDemoData}
+                      className="text-[11px] text-[#786B63] hover:text-rose-600 underline transition"
+                    >
+                      Clear History
+                    </button>
+                  ) : (
+                    <button
+                      onClick={loadDemoData}
+                      className="text-[11px] text-[#C86D51] hover:underline font-medium transition"
+                    >
+                      + Load Sample Demo Week
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Chronological Logs */}
-              <div className="space-y-3">
-                {[todayCard, ...historyLogs].map((log, index) => (
-                  <motion.div 
-                    key={index}
-                    initial={{ opacity: 0, y: 15 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05, duration: 0.3 }}
-                    whileHover={{ scale: 1.01 }}
-                    className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 shadow-sm space-y-2.5 text-xs transition"
-                  >
-                    <div className="flex items-center justify-between border-b border-[#E6DDD3] pb-2">
-                      <span className="font-semibold text-[#C86D51] flex items-center space-x-1.5">
-                        <Calendar className="w-3.5 h-3.5" />
-                        <span>{log.date}</span>
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E6DDD3] text-[#786B63] font-medium">
-                        Water: {log.waterMl}ml | Sleep: {log.sleepHours}h
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[#786B63]">
-                      <div className="break-words"><strong className="text-[#2C2420]">Fat First:</strong> {log.fatFirst || 'None'}</div>
-                      <div className="break-words"><strong className="text-[#2C2420]">Mindfulness:</strong> {log.mindfulness || 'None'}</div>
-                    </div>
-
-                    {log.progressSeen && (
-                      <div className="p-2.5 rounded-xl bg-[#7A9A7E]/10 border border-[#7A9A7E]/20 text-[#2C2420] break-words">
-                        <strong className="text-[#7A9A7E]">Progress:</strong> {log.progressSeen}
+              {/* Chronological Logs or Clean Empty State */}
+              {historyLogs.length === 0 ? (
+                <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-[#C86D51]/10 text-[#C86D51] mx-auto flex items-center justify-center">
+                    <Calendar className="w-6 h-6" />
+                  </div>
+                  <h4 className="font-serif font-semibold text-base text-[#2C2420]">Your Journal is Fresh</h4>
+                  <p className="text-xs text-[#786B63] max-w-sm mx-auto leading-relaxed">
+                    Welcome, {user.name.split(' ')[0]}! As you check in daily, your past logs, hydration trends, and sleep charts will blossom here.
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      onClick={loadDemoData}
+                      className="px-4 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] text-[#C86D51] text-xs font-medium hover:bg-[#EAE0D5] transition shadow-xs"
+                    >
+                      Explore with Sample Demo Data
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {historyLogs.map((log, index) => (
+                    <motion.div 
+                      key={index}
+                      initial={{ opacity: 0, y: 15 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.05, duration: 0.3 }}
+                      whileHover={{ scale: 1.01 }}
+                      className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 shadow-sm space-y-2.5 text-xs transition"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#E6DDD3] pb-2">
+                        <span className="font-semibold text-[#C86D51] flex items-center space-x-1.5">
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>{log.date}</span>
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E6DDD3] text-[#786B63] font-medium">
+                          Water: {log.waterMl}ml | Sleep: {log.sleepHours}h
+                        </span>
                       </div>
-                    )}
 
-                    {log.issuesFaced && (
-                      <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] text-[#786B63] break-words">
-                        <strong className="text-[#2C2420]">Tension/Issues:</strong> {log.issuesFaced}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[#786B63]">
+                        <div className="break-words"><strong className="text-[#2C2420]">Fat First:</strong> {log.fatFirst || 'None'}</div>
+                        <div className="break-words"><strong className="text-[#2C2420]">Mindfulness:</strong> {log.mindfulness || 'None'}</div>
                       </div>
-                    )}
-                  </motion.div>
-                ))}
-              </div>
+
+                      {log.progressSeen && (
+                        <div className="p-2.5 rounded-xl bg-[#7A9A7E]/10 border border-[#7A9A7E]/20 text-[#2C2420] break-words">
+                          <strong className="text-[#7A9A7E]">Progress:</strong> {log.progressSeen}
+                        </div>
+                      )}
+
+                      {log.issuesFaced && (
+                        <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] text-[#786B63] break-words">
+                          <strong className="text-[#2C2420]">Tension/Issues:</strong> {log.issuesFaced}
+                        </div>
+                      )}
+                    </motion.div>
+                  ))}
+                </div>
+              )}
 
             </motion.div>
           )}
@@ -1080,37 +1546,70 @@ export default function App() {
               className="flex-1 flex flex-col px-4 sm:px-6 pb-6 space-y-4 overflow-y-auto"
             >
               
-              {/* User Data Card with Illustration */}
+              {/* User Bio Card */}
               <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-5 shadow-sm flex items-center space-x-4 relative overflow-hidden">
-                <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none">
-                  <svg className="w-32 h-32 text-[#C86D51]" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-                  </svg>
-                </div>
                 <img src={user.avatar} alt={user.name} className="w-16 h-16 rounded-full object-cover border-2 border-[#C86D51]/30 shadow-sm flex-shrink-0 relative z-10" />
-                <div className="min-w-0 space-y-1 relative z-10">
-                  <h3 className="font-serif font-bold text-base text-[#2C2420] truncate">{user.name}</h3>
+                <div className="min-w-0 space-y-1 relative z-10 flex-1">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-serif font-bold text-base text-[#2C2420] truncate">{user.name}</h3>
+                    <button
+                      onClick={() => setShowEditProfile(true)}
+                      className="text-[11px] text-[#C86D51] hover:underline font-semibold flex items-center space-x-1"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
                   <p className="text-xs text-[#786B63] truncate">{user.email}</p>
                   <div className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-[#C86D51]/15 text-[#C86D51] text-[10px] font-semibold">
                     <Award className="w-3 h-3" />
-                    <span>Somatic Dancer & Rhythm Member</span>
+                    <span>{user.danceStyle}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Journal Stats Summary */}
+              {/* Physical Metrics & BMI Card */}
+              <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-serif font-semibold text-xs text-[#2C2420] flex items-center space-x-1.5">
+                    <Activity className="w-3.5 h-3.5 text-[#C86D51]" />
+                    <span>Somatic Health Baseline</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-[#7A9A7E] bg-[#7A9A7E]/15 px-2 py-0.5 rounded-full">
+                    BMI: {user.bmi} ({user.bmiCategory})
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-[#786B63] bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E6DDD3]">
+                  <div><strong className="text-[#2C2420]">Height:</strong> {user.heightCm} cm</div>
+                  <div><strong className="text-[#2C2420]">Weight:</strong> {user.weightKg} kg</div>
+                  <div className="col-span-2 pt-1 border-t border-[#E6DDD3]/60">
+                    <strong className="text-[#2C2420]">Focus:</strong> {user.dietaryFocus}
+                  </div>
+                </div>
+                {user.primarySymptoms && user.primarySymptoms.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {user.primarySymptoms.map(s => (
+                      <span key={s} className="text-[9px] bg-[#FAF7F2] text-[#786B63] border border-[#E6DDD3] px-2 py-0.5 rounded-md">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Real Computed Journal Stats */}
               <div className="grid grid-cols-3 gap-3">
                 <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Logged Days</span>
-                  <p className="font-serif font-bold text-lg text-[#C86D51] mt-1">{historyLogs.length + 1}</p>
+                  <p className="font-serif font-bold text-lg text-[#C86D51] mt-1">{totalLoggedDays}</p>
                 </motion.div>
                 <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Avg Water</span>
-                  <p className="font-serif font-bold text-lg text-[#2C2420] mt-1">2.0 L</p>
+                  <p className="font-serif font-bold text-lg text-[#2C2420] mt-1">{avgWater}</p>
                 </motion.div>
                 <motion.div whileHover={{ y: -2 }} className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-3 text-center shadow-xs">
                   <span className="text-[10px] font-semibold text-[#786B63] uppercase tracking-wider block">Avg Sleep</span>
-                  <p className="font-serif font-bold text-lg text-[#7A9A7E] mt-1">7.8 h</p>
+                  <p className="font-serif font-bold text-lg text-[#7A9A7E] mt-1">{avgSleep}</p>
                 </motion.div>
               </div>
 
@@ -1121,42 +1620,53 @@ export default function App() {
                   <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Recent Somatic Mood History</h3>
                 </div>
                 <div className="space-y-2">
-                  {[todayCard, ...historyLogs].slice(0, 3).map((log, i) => (
-                    <div key={i} className="p-3 bg-[#FAF7F2] rounded-xl border border-[#E6DDD3] text-xs space-y-1">
-                      <div className="flex items-center justify-between text-[10px] text-[#786B63]">
-                        <span className="font-semibold text-[#C86D51]">{log.date}</span>
-                        <span>Sleep: {log.sleepHours}h</span>
+                  {activeUserLogs.filter(l => l.somaticMood).length === 0 ? (
+                    <p className="text-xs text-[#786B63] p-3 bg-[#FAF7F2] rounded-xl border border-[#E6DDD3]">
+                      No somatic check-ins recorded yet. Today is Day 1 of your journey! ✨
+                    </p>
+                  ) : (
+                    activeUserLogs.filter(l => l.somaticMood).slice(0, 3).map((log, i) => (
+                      <div key={i} className="p-3 bg-[#FAF7F2] rounded-xl border border-[#E6DDD3] text-xs space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-[#786B63]">
+                          <span className="font-semibold text-[#C86D51]">{log.date}</span>
+                          <span>Sleep: {log.sleepHours}h</span>
+                        </div>
+                        <p className="text-[#2C2420] break-words">{log.somaticMood}</p>
                       </div>
-                      <p className="text-[#2C2420] break-words">{log.somaticMood}</p>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
 
-              {/* Quick Somatic & Nutritional Tips */}
+              {/* Quick Somatic Tips */}
               <div className="bg-[#F3EDE4] border border-[#E6DDD3] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
                 <div className="flex items-center space-x-2">
                   <Compass className="w-4 h-4 text-[#7A9A7E]" />
-                  <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Quick Somatic Tips for Dancers</h3>
+                  <h3 className="font-serif font-semibold text-sm text-[#2C2420]">Quick Somatic Tips for {user.danceStyle}</h3>
                 </div>
                 <div className="space-y-2 text-xs text-[#786B63]">
                   <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] space-y-0.5">
-                    <strong className="text-[#2C2420] block">🥑 Fat First Nourishment</strong>
-                    <p>Consuming healthy fats (avocado, olive oil, or nuts) before your morning coffee helps stabilize blood sugar and supports hormone balance during rehearsal days.</p>
+                    <strong className="text-[#2C2420] block">🥑 Fat First Morning Anchor</strong>
+                    <p>Stabilize glucose and hormone spikes by having healthy fats before morning rehearsals.</p>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] space-y-0.5">
-                    <strong className="text-[#2C2420] block">🌬️ Pelvic Floor Release</strong>
-                    <p>During choreography pauses, take 3 slow 360-degree diaphragmatic breaths, visualizing your pelvic bowl softening and expanding.</p>
+                    <strong className="text-[#2C2420] block">🌬️ 360-Degree Pelvic Breathwork</strong>
+                    <p>Release core bracing between studio combinations to reduce endo-belly cramping.</p>
                   </div>
                 </div>
               </div>
 
-              {/* Logout Button at the Bottom */}
+              {/* Logout Button */}
               <div className="pt-2">
                 <motion.button
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={() => setUser(null)}
+                  onClick={() => {
+                    setUser(null);
+                    setAuthStep('email');
+                    setAuthEmail('');
+                    setAuthOtp('');
+                  }}
                   className="w-full py-3.5 px-6 rounded-2xl bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500 hover:text-white text-rose-600 font-semibold text-xs sm:text-sm shadow-sm flex items-center justify-center space-x-2 transition group"
                 >
                   <LogOut className="w-4 h-4" />
@@ -1170,14 +1680,122 @@ export default function App() {
 
       </div>
 
-      {/* Edit Field Modal */}
+      {/* Edit Profile Modal */}
+      <AnimatePresence>
+        {showEditProfile && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          >
+            <motion.div 
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-[#FAF7F2] border border-[#E6DDD3] rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif font-bold text-base text-[#2C2420]">Update Somatic Profile</h3>
+                <button onClick={() => setShowEditProfile(false)} className="text-[#786B63] hover:text-[#2C2420]">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#786B63] mb-1">Name</label>
+                  <input
+                    type="text"
+                    value={user.name}
+                    onChange={(e) => setUser({ ...user, name: e.target.value })}
+                    className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-xl p-2.5 text-xs text-[#2C2420]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#786B63] mb-1">Height (cm)</label>
+                    <input
+                      type="number"
+                      value={user.heightCm}
+                      onChange={(e) => {
+                        const h = parseFloat(e.target.value) || 0;
+                        const { bmi, category } = calculateBmi(h, user.weightKg);
+                        setUser({ ...user, heightCm: h, bmi, bmiCategory: category });
+                      }}
+                      className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-xl p-2.5 text-xs text-[#2C2420]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#786B63] mb-1">Weight (kg)</label>
+                    <input
+                      type="number"
+                      value={user.weightKg}
+                      onChange={(e) => {
+                        const w = parseFloat(e.target.value) || 0;
+                        const { bmi, category } = calculateBmi(user.heightCm, w);
+                        setUser({ ...user, weightKg: w, bmi, bmiCategory: category });
+                      }}
+                      className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-xl p-2.5 text-xs text-[#2C2420]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#786B63] mb-1">Water Target (ml)</label>
+                  <input
+                    type="number"
+                    step={250}
+                    value={user.waterGoalMl}
+                    onChange={(e) => setUser({ ...user, waterGoalMl: parseInt(e.target.value) || 2000 })}
+                    className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-xl p-2.5 text-xs text-[#2C2420]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#786B63] mb-1">Sleep Target (hours)</label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    value={user.sleepGoalHours}
+                    onChange={(e) => setUser({ ...user, sleepGoalHours: parseFloat(e.target.value) || 8 })}
+                    className="w-full bg-[#F3EDE4] border border-[#E6DDD3] rounded-xl p-2.5 text-xs text-[#2C2420]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  onClick={() => setShowEditProfile(false)}
+                  className="px-4 py-2 rounded-xl bg-[#F3EDE4] text-[#786B63] text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    localStorage.setItem(`rhythm_profile_${user.email.toLowerCase()}`, JSON.stringify(user));
+                    localStorage.setItem('rhythm_current_user', JSON.stringify(user));
+                    setShowEditProfile(false);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#C86D51] text-white text-xs font-medium"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Field Modal for Today Card */}
       <AnimatePresence>
         {editingField && (
           <motion.div 
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
           >
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }}
